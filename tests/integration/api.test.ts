@@ -24,6 +24,11 @@ describe.skipIf(!enabled)('API integration and price privacy', () => {
     });
     expect(customer.status).toBe(201);
     customerToken = customer.body.data.accessToken;
+    const customerLogin = await request(app).post('/api/v1/auth/login').send({
+      email: `customer-${suffix}@example.test`, password: 'CustomerPass123!',
+    });
+    expect(customerLogin.status).toBe(200);
+    customerToken = customerLogin.body.data.accessToken;
     const p = await prisma.product.create({
       data: {
         title: `Privacy Product ${suffix}`, slug: `privacy-product-${suffix}`, description: 'Test product',
@@ -50,10 +55,6 @@ describe.skipIf(!enabled)('API integration and price privacy', () => {
         referralCode: `O${suffix.slice(-8)}`, wallet: { create: {} },
       },
     });
-    const login = await request(app).post('/api/v1/auth/login').send({
-      email: `reseller-${suffix}@example.test`, password: 'not-used',
-    });
-    expect(login.status).toBe(401);
     const jwt = await import('jsonwebtoken');
     const { env } = await import('../../src/config/env.js');
     resellerToken = jwt.default.sign(
@@ -84,6 +85,20 @@ describe.skipIf(!enabled)('API integration and price privacy', () => {
   it('does not expose reseller prices in guest/customer product, cart, order or invoice responses', async () => {
     const guestProducts = await request(app).get('/api/v1/products');
     assertPrivateFieldsAbsent(guestProducts.body);
+    const guestProduct = await request(app).get(`/api/v1/products/${(await prisma.product.findUniqueOrThrow({ where: { id: productId } })).slug}`);
+    assertPrivateFieldsAbsent(guestProduct.body);
+    const guestQuote = await request(app).post('/api/v1/cart/quote').send({
+      items: [{ productId, quantity: 1 }],
+    });
+    assertPrivateFieldsAbsent(guestQuote.body);
+    const guestOrder = await request(app).post('/api/v1/orders/checkout').send({
+      customerName: 'Guest Customer', customerPhone: '01712345678', address: '21 Guest Road, Dhaka',
+      district: 'Dhaka', area: 'INSIDE_DHAKA', items: [{ productId, quantity: 1 }],
+    });
+    expect(guestOrder.status).toBe(201);
+    assertPrivateFieldsAbsent(guestOrder.body);
+    const guestOrderRead = await request(app).get(`/api/v1/orders/${guestOrder.body.data.id}`);
+    expect(guestOrderRead.status).toBe(401);
     const customerProducts = await request(app).get('/api/v1/products').set('Authorization', `Bearer ${customerToken}`);
     assertPrivateFieldsAbsent(customerProducts.body);
     const cartQuote = await request(app).post('/api/v1/cart/quote').set('Authorization', `Bearer ${customerToken}`)
@@ -95,13 +110,15 @@ describe.skipIf(!enabled)('API integration and price privacy', () => {
     expect(customerCart.status).toBe(201);
     const cart = await request(app).get('/api/v1/cart').set('Authorization', `Bearer ${customerToken}`);
     assertPrivateFieldsAbsent(cart.body);
-    const order = await request(app).post('/api/v1/orders/checkout').set('Authorization', `Bearer ${customerToken}`).send({
+    const order = await request(app).post('/api/v1/cart/checkout').set('Authorization', `Bearer ${customerToken}`).send({
       customerName: 'Test Customer', customerPhone: '01712345678', address: '20 Test Road, Dhaka',
-      district: 'Dhaka', area: 'INSIDE_DHAKA', items: [{ productId, quantity: 1 }],
+      district: 'Dhaka', area: 'INSIDE_DHAKA',
     });
     expect(order.status).toBe(201);
     assertPrivateFieldsAbsent(order.body);
     orderId = order.body.data.id;
+    const emptiedCart = await request(app).get('/api/v1/cart').set('Authorization', `Bearer ${customerToken}`);
+    expect(emptiedCart.body.data.items).toHaveLength(0);
     const detail = await request(app).get(`/api/v1/orders/${orderId}`).set('Authorization', `Bearer ${customerToken}`);
     const invoice = await request(app).get(`/api/v1/orders/${orderId}/invoice`).set('Authorization', `Bearer ${customerToken}`);
     assertPrivateFieldsAbsent(detail.body);

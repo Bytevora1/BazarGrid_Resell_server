@@ -128,6 +128,7 @@ All API routes are under `/api/v1`. Successful and failed API responses use `{ "
 | GET | `/cart` | Authenticated customer or approved reseller |
 | POST | `/cart/items` | Authenticated customer or approved reseller |
 | DELETE | `/cart/items/:productId` | Authenticated customer or approved reseller |
+| POST | `/cart/checkout` | Authenticated customer checkout or reseller stock purchase; clears cart transactionally |
 
 ### Orders
 

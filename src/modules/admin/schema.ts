@@ -15,3 +15,4 @@ export const settingsSchema = z.object({
   minWithdrawalPaisa: z.number().int().positive().optional(),
   syncIntervalMinutes: z.number().int().min(1).max(1440).optional(),
 }).refine((value) => Object.keys(value).length > 0);
+export type ResellerListQuery = z.infer<typeof resellerListSchema>;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OrderStatus, Role } from '@prisma/client';
 import { assertOrderTransition, calculateProfit } from '../../src/modules/orders/rules.js';
 import { publicProductDTO, resellerProductDTO } from '../../src/modules/products/serializer.js';
+import { profitMovement } from '../../src/modules/wallet/rules.js';
 
 describe('order and pricing rules', () => {
   it('calculates reseller margin in integer paisa for quantity', () => {
@@ -15,6 +16,19 @@ describe('order and pricing rules', () => {
     expect(() => assertOrderTransition(OrderStatus.PENDING, OrderStatus.CONFIRMED)).not.toThrow();
     expect(() => assertOrderTransition(OrderStatus.PENDING, OrderStatus.DELIVERED)).toThrow();
     expect(() => assertOrderTransition(OrderStatus.DELIVERED, OrderStatus.CANCELLED)).toThrow();
+  });
+
+  it('moves pending profit into available once on delivery and reverses it on return', () => {
+    const credit = profitMovement('order-1', 5000, OrderStatus.SHIPPED, OrderStatus.DELIVERED);
+    expect(credit).toMatchObject({
+      pendingDelta: -5000, availableDelta: 5000, amountPaisa: 5000,
+      idempotencyKey: 'order-delivered:order-1',
+    });
+    const reversal = profitMovement('order-1', 5000, OrderStatus.DELIVERED, OrderStatus.RETURNED);
+    expect(reversal).toMatchObject({
+      pendingDelta: 0, availableDelta: -5000, amountPaisa: -5000,
+      idempotencyKey: 'order-returned:order-1',
+    });
   });
 
   it('serializes a public product without internal pricing fields', () => {

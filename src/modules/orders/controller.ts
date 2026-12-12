@@ -4,6 +4,7 @@ import { sendData } from '../../lib/response.js';
 import { routeParam } from '../../lib/route-param.js';
 import { orderDTO } from './serializer.js';
 import * as service from './service.js';
+import type { OrderListQuery } from './schema.js';
 
 export const checkout = async (req: Request, res: Response) => {
   const { referralCode, ...input } = req.body;
@@ -21,7 +22,7 @@ export const createResellerOrder = async (req: Request, res: Response) =>
     Role.RESELLER,
   ), 201);
 export const list = async (req: Request, res: Response) =>
-  sendData(res, await service.listOrders(req.user!, req.query as never));
+  sendData(res, await service.listOrders(req.user!, res.locals.validatedQuery as OrderListQuery));
 export const get = async (req: Request, res: Response) =>
   sendData(res, await service.getOrder(routeParam(req, 'id'), req.user!));
 export const invoice = async (req: Request, res: Response) =>

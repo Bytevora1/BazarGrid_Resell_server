@@ -23,3 +23,5 @@ export const productOverrideSchema = z.object({
   minPricePaisa: z.number().int().nonnegative().optional(),
   active: z.boolean().optional(),
 }).refine((value) => Object.keys(value).length > 0);
+
+export type ProductListQuery = z.infer<typeof productListSchema>;

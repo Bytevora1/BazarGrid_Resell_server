@@ -4,13 +4,14 @@ import { sendData } from '../../lib/response.js';
 import { routeParam } from '../../lib/route-param.js';
 import * as service from './service.js';
 import { productSource } from './source.js';
+import type { ProductListQuery } from './schema.js';
 
 export const list = async (req: Request, res: Response) => {
   const isApprovedReseller = req.user?.role === 'RESELLER' && req.user.resellerStatus === 'APPROVED';
   const viewer = req.user
     ? { id: req.user.id, role: req.user.role === 'ADMIN' ? req.user.role : isApprovedReseller ? req.user.role : 'CUSTOMER' as const }
     : null;
-  const result = await service.listProducts(req.query as never, viewer);
+  const result = await service.listProducts(res.locals.validatedQuery as ProductListQuery, viewer);
   sendData(res, result);
 };
 export const get = async (req: Request, res: Response) =>

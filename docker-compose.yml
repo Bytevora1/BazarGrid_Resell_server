@@ -3,7 +3,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: bazargrid
-      POSTGRES_PASSWORD: bazargrid
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-123456}
       POSTGRES_DB: bazargrid
     ports:
       - "5432:5432"
@@ -19,7 +19,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://bazargrid:bazargrid@postgres:5432/bazargrid?schema=public
+      DATABASE_URL: postgresql://bazargrid:${POSTGRES_PASSWORD:-123456}@postgres:5432/bazargrid?schema=public
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-replace-this-access-secret-before-deploying}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-replace-this-refresh-secret-before-deploying}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}

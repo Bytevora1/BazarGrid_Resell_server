@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PayoutMethod } from '@prisma/client';
 import { paginationSchema } from '../../lib/pagination.js';
+export const ledgerListSchema = paginationSchema.pick({ page: true, limit: true });
 
 export const withdrawalRequestSchema = z.object({
   method: z.nativeEnum(PayoutMethod),
@@ -15,3 +16,4 @@ export const withdrawalUpdateSchema = z.object({
 export const withdrawalListSchema = paginationSchema.extend({
   status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'PAID']).optional(),
 });
+export type WithdrawalListQuery = z.infer<typeof withdrawalListSchema>;

@@ -77,16 +77,47 @@ async function main() {
         },
         update: {},
       });
-      await prisma.wallet.update({ where: { userId: resellerOne.id }, data: { availablePaisa: 10000 } });
-      await prisma.walletEntry.upsert({
-        where: { idempotencyKey: `order-delivered:${delivered.id}` },
+      const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId: resellerOne.id } });
+      const deliveredCreditKey = `order-delivered:${delivered.id}`;
+      if (!(await prisma.walletEntry.findUnique({ where: { idempotencyKey: deliveredCreditKey } }))) {
+        await prisma.$transaction([
+          prisma.wallet.update({ where: { id: wallet.id }, data: { availablePaisa: { increment: 10000 } } }),
+          prisma.walletEntry.create({
+            data: {
+              walletId: wallet.id, orderId: delivered.id, type: 'ORDER_PROFIT', amountPaisa: 10000,
+              idempotencyKey: deliveredCreditKey, description: 'Seed delivered order profit',
+            },
+          }),
+        ]);
+      }
+      const pending = await prisma.order.upsert({
+        where: { orderNumber: 'BG-SEED-PENDING-01' },
         create: {
-          walletId: (await prisma.wallet.findUniqueOrThrow({ where: { userId: resellerOne.id } })).id,
-          orderId: delivered.id, type: 'ORDER_PROFIT', amountPaisa: 10000,
-          idempotencyKey: `order-delivered:${delivered.id}`, description: 'Seed delivered order profit',
+          orderNumber: 'BG-SEED-PENDING-01', kind: OrderKind.RESELLER, status: OrderStatus.PENDING,
+          resellerId: resellerOne.id, customerName: 'Pending Sample Customer', customerPhone: '01744444444',
+          address: '15 Sample Road, Dhaka', district: 'Dhaka', area: 'INSIDE_DHAKA',
+          baseCostPaisa: product.basePricePaisa, sellingTotalPaisa: product.retailPricePaisa + 15000,
+          deliveryPaisa: 7000, codPaisa: product.retailPricePaisa + 22000,
+          profitPaisa: 15000, items: { create: [{
+            productId: stored.id, productTitle: product.title, quantity: 1,
+            basePricePaisa: product.basePricePaisa, sellingPricePaisa: product.retailPricePaisa + 15000,
+          }] },
+          history: { create: { status: OrderStatus.PENDING } },
         },
         update: {},
       });
+      const pendingKey = `order-pending:${pending.id}`;
+      if (!(await prisma.walletEntry.findUnique({ where: { idempotencyKey: pendingKey } }))) {
+        await prisma.$transaction([
+          prisma.wallet.update({ where: { id: wallet.id }, data: { pendingPaisa: { increment: 15000 } } }),
+          prisma.walletEntry.create({
+            data: {
+              walletId: wallet.id, orderId: pending.id, type: 'RESERVATION', amountPaisa: 15000,
+              idempotencyKey: pendingKey, description: 'Seed pending reseller profit',
+            },
+          }),
+        ]);
+      }
     }
   }
   await prisma.appSetting.createMany({

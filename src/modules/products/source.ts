@@ -24,6 +24,12 @@ function toPaisa(value: unknown, field: string): number {
   return Math.round(amount * 100);
 }
 
+function toStock(value: unknown): number {
+  const stock = Number(value ?? 0);
+  if (!Number.isFinite(stock) || stock < 0) throw new Error('Invalid product stock');
+  return Math.trunc(stock);
+}
+
 export function mapMohasagorProduct(input: unknown): SourceProduct {
   if (!input || typeof input !== 'object') throw new Error('Invalid Mohasagor product record');
   const record = input as Record<string, unknown>;
@@ -41,7 +47,7 @@ export function mapMohasagorProduct(input: unknown): SourceProduct {
     images,
     category: String(record.category_name ?? record.category ?? 'Uncategorized'),
     variants: Array.isArray(record.variants) ? record.variants : [],
-    stock: Math.max(0, Math.trunc(Number(record.stock ?? record.quantity ?? 0))),
+    stock: toStock(record.stock ?? record.quantity),
     basePricePaisa: toPaisa(record.wholesale_price ?? record.base_price ?? record.price, 'wholesale price'),
     retailPricePaisa: toPaisa(record.retail_price ?? record.suggested_retail_price ?? record.price, 'retail price'),
   };

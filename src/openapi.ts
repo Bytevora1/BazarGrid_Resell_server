@@ -29,6 +29,7 @@ const routeDefinitions: Record<string, Record<string, { summary: string; auth?: 
   '/cart': { get: { summary: 'Get signed-in user cart', auth: true } },
   '/cart/items': { post: { summary: 'Add item to signed-in user cart', auth: true, requestBody: true } },
   '/cart/items/{productId}': { delete: { summary: 'Remove product from cart', auth: true } },
+  '/cart/checkout': { post: { summary: 'Place a customer cart order or reseller stock purchase', auth: true, requestBody: true } },
   '/orders/checkout': { post: { summary: 'Place website customer order (guest or signed in)', requestBody: true } },
   '/orders/reseller': { post: { summary: 'Create reseller dropship/stock purchase order', auth: true, requestBody: true } },
   '/orders': { get: { summary: 'List own orders or all orders as admin', auth: true } },

@@ -3,7 +3,11 @@ import type { NextFunction, Request, Response } from 'express';
 function clean(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(clean);
   if (!value || typeof value !== 'object') {
-    return typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '') : value;
+    if (typeof value !== 'string') return value;
+    return Array.from(value).filter((character) => {
+      const code = character.charCodeAt(0);
+      return !(code <= 8 || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127);
+    }).join('');
   }
   const output: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value)) {

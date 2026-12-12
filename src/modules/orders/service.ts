@@ -4,6 +4,7 @@ import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
 import { pagination } from '../../lib/pagination.js';
 import { orderDTO } from './serializer.js';
 import { assertOrderTransition, calculateProfit } from './rules.js';
+import { profitMovement } from '../wallet/rules.js';
 
 type OrderInput = {
   customerName: string; customerPhone: string; address: string; district: string; area: string; note?: string;
@@ -22,12 +23,25 @@ async function deliveryCharge(area: string) {
 }
 
 async function createOrder(input: OrderInput, options: {
-  kind: OrderKind; buyerUserId?: string; resellerId?: string; referralCode?: string; idempotencyKey?: string;
+  kind: OrderKind; buyerUserId?: string; resellerId?: string; referralCode?: string;
+  idempotencyKey?: string; clearCartUserId?: string;
 }) {
-  if (options.idempotencyKey) {
-    const existing = await prisma.order.findUnique({ where: { idempotencyKey: options.idempotencyKey }, include: { items: true, history: true } });
+  if (options.idempotencyKey && options.idempotencyKey.length > 128) {
+    throw badRequest('Idempotency-Key must be 128 characters or fewer');
+  }
+  const scopedIdempotencyKey = options.idempotencyKey
+    ? `${options.buyerUserId ?? options.resellerId ?? 'guest'}:${options.clearCartUserId ? 'cart' : 'order'}:${options.kind}:${options.idempotencyKey}`
+    : undefined;
+  if (scopedIdempotencyKey) {
+    const existing = await prisma.order.findUnique({
+      where: { idempotencyKey: scopedIdempotencyKey }, include: { items: true, history: true },
+    });
     if (existing) {
-      if (existing.buyerUserId !== options.buyerUserId || existing.resellerId !== options.resellerId) {
+      if (
+        !options.buyerUserId && !options.resellerId
+        || (existing.buyerUserId ?? undefined) !== options.buyerUserId
+        || (existing.resellerId ?? undefined) !== options.resellerId
+      ) {
         throw new AppError(409, 'Idempotency key has already been used', 'IDEMPOTENCY_CONFLICT');
       }
       return existing;
@@ -45,6 +59,9 @@ async function createOrder(input: OrderInput, options: {
           const shopItem = await tx.shopProduct.findUnique({
             where: { resellerId_productId: { resellerId: options.resellerId, productId: product.id } },
           });
+          if (shopItem && shopItem.sellingPricePaisa < product.minPricePaisa) {
+            throw badRequest(`${product.title}: reseller selling price is below the current minimum`);
+          }
           if (shopItem) sellingPricePaisa = shopItem.sellingPricePaisa;
         }
       } else if (input.stockPurchase) {
@@ -92,7 +109,7 @@ async function createOrder(input: OrderInput, options: {
         deliveryPaisa: charge,
         codPaisa: sellingTotalPaisa + charge,
         profitPaisa,
-        idempotencyKey: options.idempotencyKey,
+        idempotencyKey: scopedIdempotencyKey,
         items: {
           create: resolved.map((item) => ({
             productId: item.product.id, productTitle: item.product.title, variant: item.variant,
@@ -117,6 +134,10 @@ async function createOrder(input: OrderInput, options: {
         },
       });
     }
+    if (options.clearCartUserId) {
+      const cart = await tx.cart.findUnique({ where: { userId: options.clearCartUserId } });
+      if (cart) await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+    }
     return order;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
@@ -128,6 +149,10 @@ export async function createResellerOrder(userId: string, input: OrderInput, key
 }
 
 export async function checkout(input: OrderInput, buyerUserId?: string, key?: string) {
+  return checkoutWithOptions(input, buyerUserId, key);
+}
+
+async function checkoutWithOptions(input: OrderInput, buyerUserId?: string, key?: string, clearCartUserId?: string) {
   let resellerId: string | undefined;
   if (input.referralCode) {
     const reseller = await prisma.user.findFirst({
@@ -138,8 +163,44 @@ export async function checkout(input: OrderInput, buyerUserId?: string, key?: st
   }
   return createOrder(input, {
     kind: OrderKind.CUSTOMER, buyerUserId, resellerId, referralCode: resellerId ? input.referralCode : undefined,
-    idempotencyKey: key,
+    idempotencyKey: key, clearCartUserId,
   });
+}
+
+export async function checkoutFromCart(
+  userId: string,
+  role: Role,
+  address: Omit<OrderInput, 'items' | 'stockPurchase'>,
+  key?: string,
+) {
+  if (key && key.length > 128) throw badRequest('Idempotency-Key must be 128 characters or fewer');
+  if (key) {
+    const storedKey = `${userId}:cart:${role === Role.RESELLER ? OrderKind.RESELLER : OrderKind.CUSTOMER}:${key}`;
+    const existing = await prisma.order.findUnique({
+      where: { idempotencyKey: storedKey }, include: { items: true, history: true },
+    });
+    if (existing) {
+      const owns = role === Role.RESELLER ? existing.resellerId === userId : existing.buyerUserId === userId;
+      if (!owns) throw new AppError(409, 'Idempotency key has already been used', 'IDEMPOTENCY_CONFLICT');
+      return existing;
+    }
+  }
+  const cart = await prisma.cart.findUnique({
+    where: { userId }, include: { items: true },
+  });
+  if (!cart?.items.length) throw badRequest('Cart is empty');
+  const input: OrderInput = {
+    ...address,
+    items: cart.items.map((item) => ({
+      productId: item.productId, quantity: item.quantity, variant: item.variant ?? undefined,
+    })),
+  };
+  if (role === Role.RESELLER) {
+    return createOrder({ ...input, stockPurchase: true }, {
+      kind: OrderKind.RESELLER, resellerId: userId, idempotencyKey: key, clearCartUserId: userId,
+    });
+  }
+  return checkoutWithOptions(input, userId, key, userId);
 }
 
 export async function listOrders(user: { id: string; role: Role }, query: {
@@ -190,40 +251,24 @@ async function applyProfitTransition(
   order: { id: string; resellerId: string | null; profitPaisa: number; status: OrderStatus },
   next: OrderStatus,
 ) {
-  if (!order.resellerId || !order.profitPaisa) return;
+  const movement = profitMovement(order.id, order.profitPaisa, order.status, next);
+  if (!order.resellerId || !movement) return;
   const wallet = await tx.wallet.findUnique({ where: { userId: order.resellerId } });
   if (!wallet) throw new AppError(500, 'Reseller wallet is missing', 'WALLET_MISSING');
-  if (next === OrderStatus.DELIVERED) {
-    await tx.wallet.update({
-      where: { id: wallet.id },
-      data: { pendingPaisa: { decrement: order.profitPaisa }, availablePaisa: { increment: order.profitPaisa } },
-    });
-    await tx.walletEntry.create({
-      data: {
-        walletId: wallet.id, orderId: order.id, type: 'ORDER_PROFIT',
-        amountPaisa: order.profitPaisa, idempotencyKey: `order-delivered:${order.id}`,
-        description: 'Reseller profit credited on delivery',
-      },
-    });
-  } else if (next === OrderStatus.RETURNED || next === OrderStatus.CANCELLED) {
-    if (order.status === OrderStatus.DELIVERED) {
-      await tx.wallet.update({ where: { id: wallet.id }, data: { availablePaisa: { decrement: order.profitPaisa } } });
-      await tx.walletEntry.create({
-        data: {
-          walletId: wallet.id, orderId: order.id, type: 'REVERSAL', amountPaisa: -order.profitPaisa,
-          idempotencyKey: `order-returned:${order.id}`, description: 'Delivered order profit reversed after return',
-        },
-      });
-    } else {
-      await tx.wallet.update({ where: { id: wallet.id }, data: { pendingPaisa: { decrement: order.profitPaisa } } });
-      await tx.walletEntry.create({
-        data: {
-          walletId: wallet.id, orderId: order.id, type: 'RELEASE', amountPaisa: -order.profitPaisa,
-          idempotencyKey: `order-closed:${order.id}`, description: 'Pending profit released for cancelled/returned order',
-        },
-      });
-    }
-  }
+  await tx.wallet.update({
+    where: { id: wallet.id },
+    data: {
+      pendingPaisa: movement.pendingDelta ? { increment: movement.pendingDelta } : undefined,
+      availablePaisa: movement.availableDelta ? { increment: movement.availableDelta } : undefined,
+    },
+  });
+  await tx.walletEntry.create({
+    data: {
+      walletId: wallet.id, orderId: order.id, type: movement.type,
+      amountPaisa: movement.amountPaisa, idempotencyKey: movement.idempotencyKey,
+      description: movement.description,
+    },
+  });
 }
 
 export async function changeOrderStatus(id: string, status: OrderStatus, actorId: string, input: {
@@ -252,6 +297,11 @@ export async function changeOrderStatus(id: string, status: OrderStatus, actorId
     if (recipient) await tx.notification.create({
       data: { userId: recipient, type: 'ORDER_STATUS', title: 'Order updated', message: `Order ${order.orderNumber} is now ${status}.`, metadata: { orderId: order.id } },
     });
+    if (actorRole === Role.ADMIN) {
+      await tx.auditLog.create({
+        data: { actorId, action: `ORDER_${status}`, entity: 'Order', entityId: id, metadata: input.note ? { note: input.note } : undefined },
+      });
+    }
     return updated;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return orderDTO(result, actorRole);

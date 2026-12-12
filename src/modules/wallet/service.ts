@@ -1,6 +1,6 @@
 import { Prisma, WithdrawalStatus } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
-import { AppError, badRequest, notFound } from '../../lib/errors.js';
+import { badRequest, notFound } from '../../lib/errors.js';
 import { pagination } from '../../lib/pagination.js';
 
 async function settingNumber(key: string, fallback: number) {

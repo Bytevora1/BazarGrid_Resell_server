@@ -25,6 +25,10 @@ export const checkoutSchema = z.object({
   items: z.array(item).min(1).max(50),
   referralCode: z.string().max(30).optional(),
 });
+export const cartCheckoutSchema = z.object({
+  ...customerAddress,
+  referralCode: z.string().max(30).optional(),
+});
 export const statusSchema = z.object({
   status: z.enum(['CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'RETURNED']),
   note: z.string().trim().max(500).optional(),
@@ -34,3 +38,4 @@ export const statusSchema = z.object({
 export const orderListSchema = paginationSchema.extend({
   status: z.enum(['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'RETURNED']).optional(),
 });
+export type OrderListQuery = z.infer<typeof orderListSchema>;

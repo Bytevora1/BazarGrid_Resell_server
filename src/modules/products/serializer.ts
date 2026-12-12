@@ -23,7 +23,7 @@ export function resellerProductDTO(product: Product, sellingPricePaisa?: number)
     basePricePaisa: product.basePricePaisa,
     minimumSellingPricePaisa: product.minPricePaisa,
     suggestedRetailPricePaisa: product.retailPricePaisa,
-    sellingPricePaisa: sellingPricePaisa ?? product.retailPricePaisa,
+    sellingPricePaisa: sellingPricePaisa ?? Math.max(product.retailPricePaisa, product.minPricePaisa),
   };
 }
 

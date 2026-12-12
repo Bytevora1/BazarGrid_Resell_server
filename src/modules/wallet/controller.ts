@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { sendData } from '../../lib/response.js';
 import { routeParam } from '../../lib/route-param.js';
 import * as service from './service.js';
+import type { WithdrawalListQuery } from './schema.js';
 
 export const summary = async (req: Request, res: Response) => sendData(res, await service.summary(req.user!.id));
 export const ledger = async (req: Request, res: Response) => {
@@ -12,6 +13,10 @@ export const ledger = async (req: Request, res: Response) => {
 export const requestWithdrawal = async (req: Request, res: Response) =>
   sendData(res, await service.createWithdrawal(req.user!.id, req.body), 201);
 export const listWithdrawals = async (req: Request, res: Response) =>
-  sendData(res, await service.listWithdrawals(req.query.page as never, req.query.limit as never, req.query.status as never));
+  sendData(res, await service.listWithdrawals(
+    (res.locals.validatedQuery as WithdrawalListQuery).page,
+    (res.locals.validatedQuery as WithdrawalListQuery).limit,
+    (res.locals.validatedQuery as WithdrawalListQuery).status,
+  ));
 export const updateWithdrawal = async (req: Request, res: Response) =>
   sendData(res, await service.updateWithdrawal(routeParam(req, 'id'), req.body, req.user!.id));

@@ -18,7 +18,8 @@ export class ManualCourierProvider implements CourierProvider {
     return { courierName: 'Manual', trackingId: `MANUAL-${order.orderId}` };
   }
 
-  async track(_trackingId: string) {
+  async track(trackingId: string) {
+    void trackingId;
     return { status: 'UNKNOWN' };
   }
 }

@@ -2,6 +2,7 @@
   "name": "bazargrid-reseller-platform",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "BazarGrid reseller platform API",
   "engines": {
     "node": ">=20"
@@ -10,7 +11,7 @@
     "dev": "tsx watch src/server.ts",
     "dev:setup": "npm run db:deploy && npm run db:seed && npm run dev",
     "build": "prisma generate && tsc -p tsconfig.json",
-    "start": "node dist/server.js",
+    "start": "node dist/src/server.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -56,8 +57,5 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.46.4",
     "vitest": "^4.0.8"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
   }
 }

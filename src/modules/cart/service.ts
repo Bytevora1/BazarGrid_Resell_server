@@ -70,7 +70,10 @@ export async function quote(input: {
     const shopItem = resellerId ? await prisma.shopProduct.findUnique({
       where: { resellerId_productId: { resellerId, productId: product.id } },
     }) : null;
-    items.push(cartItemDTO(product, requested.quantity, requested.variant ?? null, role ?? Role.CUSTOMER, shopItem?.sellingPricePaisa));
+    const referralPrice = shopItem && shopItem.sellingPricePaisa >= product.minPricePaisa
+      ? shopItem.sellingPricePaisa
+      : undefined;
+    items.push(cartItemDTO(product, requested.quantity, requested.variant ?? null, role ?? Role.CUSTOMER, referralPrice));
   }
   return { items, subtotalPaisa: items.reduce((total, item) => total + item.lineTotalPaisa, 0) };
 }
