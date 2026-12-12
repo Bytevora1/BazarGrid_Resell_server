@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bazargrid
+      POSTGRES_PASSWORD: bazargrid
+      POSTGRES_DB: bazargrid
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bazargrid -d bazargrid"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  app:
+    build: .
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://bazargrid:bazargrid@postgres:5432/bazargrid?schema=public
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-replace-this-access-secret-before-deploying}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-replace-this-refresh-secret-before-deploying}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      PRODUCT_SOURCE: ${PRODUCT_SOURCE:-mock}
+      MOHASAGOR_API_URL: ${MOHASAGOR_API_URL:-}
+      MOHASAGOR_API_KEY: ${MOHASAGOR_API_KEY:-}
+      MOHASAGOR_API_SECRET: ${MOHASAGOR_API_SECRET:-}
+      PRODUCT_SYNC_MINUTES: ${PRODUCT_SYNC_MINUTES:-30}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@bazargrid.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMe123!}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-c", "npm run db:deploy && npm run db:seed && npm start"]
+volumes:
+  postgres_data:

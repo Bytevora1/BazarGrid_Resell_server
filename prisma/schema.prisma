@@ -1,0 +1,309 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  RESELLER
+  CUSTOMER
+}
+
+enum ResellerStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  RETURNED
+}
+
+enum OrderKind {
+  RESELLER
+  CUSTOMER
+  STOCK_PURCHASE
+}
+
+enum LedgerType {
+  ORDER_PROFIT
+  WITHDRAWAL
+  RESERVATION
+  RELEASE
+  REVERSAL
+  ADJUSTMENT
+}
+
+enum WithdrawalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum PayoutMethod {
+  BKASH
+  NAGAD
+  BANK
+}
+
+model User {
+  id              String          @id @default(cuid())
+  name            String
+  phone           String          @unique
+  email           String          @unique
+  passwordHash    String
+  role            Role            @default(CUSTOMER)
+  resellerStatus  ResellerStatus?
+  shopName        String?
+  facebookPage    String?
+  nid             String?
+  referralCode    String?         @unique
+  payoutDetails   Json?
+  refreshTokens   RefreshToken[]
+  resetTokens     PasswordReset[]
+  orders          Order[]         @relation("BuyerOrders")
+  resellerOrders  Order[]         @relation("ResellerOrders")
+  shopProducts    ShopProduct[]
+  cart            Cart?
+  wallet          Wallet?
+  withdrawals     Withdrawal[]
+  notifications   Notification[]
+  statusChanges   OrderStatusHistory[]
+  auditLogs       AuditLog[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  @@index([role, resellerStatus])
+  @@index([createdAt])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  @@index([userId, expiresAt])
+}
+
+model PasswordReset {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model Product {
+  id              String        @id @default(cuid())
+  sourceId        String?       @unique
+  title           String
+  slug            String        @unique
+  description     String        @default("")
+  images          String[]      @default([])
+  category        String        @default("Uncategorized")
+  variants        Json          @default("[]")
+  stock           Int           @default(0)
+  basePricePaisa  Int
+  retailPricePaisa Int
+  minPricePaisa   Int
+  active          Boolean       @default(true)
+  shopProducts    ShopProduct[]
+  cartItems       CartItem[]
+  orderItems      OrderItem[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  @@index([category, active])
+  @@index([retailPricePaisa])
+  @@index([stock, active])
+  @@index([updatedAt])
+}
+
+model ShopProduct {
+  id                 String   @id @default(cuid())
+  resellerId         String
+  productId          String
+  sellingPricePaisa  Int
+  reseller           User     @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  product            Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  @@unique([resellerId, productId])
+  @@index([resellerId])
+}
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+  updatedAt DateTime   @updatedAt
+  createdAt DateTime   @default(now())
+}
+
+model CartItem {
+  id        String  @id @default(cuid())
+  cartId    String
+  productId String
+  quantity  Int
+  variant   String?
+  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@unique([cartId, productId, variant])
+  @@index([cartId])
+}
+
+model Order {
+  id                 String        @id @default(cuid())
+  orderNumber        String        @unique
+  kind               OrderKind
+  stockPurchase      Boolean       @default(false)
+  status             OrderStatus   @default(PENDING)
+  buyerUserId        String?
+  resellerId         String?
+  referralCode       String?
+  customerName       String
+  customerPhone      String
+  address            String
+  district           String
+  area               String
+  note               String?
+  baseCostPaisa      Int
+  sellingTotalPaisa  Int
+  deliveryPaisa      Int
+  codPaisa           Int
+  profitPaisa        Int
+  courierName        String?
+  trackingId         String?
+  idempotencyKey     String?       @unique
+  buyer              User?         @relation("BuyerOrders", fields: [buyerUserId], references: [id], onDelete: SetNull)
+  reseller           User?         @relation("ResellerOrders", fields: [resellerId], references: [id], onDelete: SetNull)
+  items              OrderItem[]
+  history            OrderStatusHistory[]
+  ledgerEntries      WalletEntry[]
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  @@index([resellerId, createdAt])
+  @@index([buyerUserId, createdAt])
+  @@index([status, createdAt])
+  @@index([referralCode])
+}
+
+model OrderItem {
+  id                String  @id @default(cuid())
+  orderId           String
+  productId         String
+  productTitle      String
+  variant           String?
+  quantity          Int
+  basePricePaisa    Int
+  sellingPricePaisa Int
+  order             Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product           Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  @@index([orderId])
+}
+
+model OrderStatusHistory {
+  id        String      @id @default(cuid())
+  orderId   String
+  status    OrderStatus
+  changedBy String?
+  note      String?
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User?       @relation(fields: [changedBy], references: [id], onDelete: SetNull)
+  createdAt DateTime    @default(now())
+  @@index([orderId, createdAt])
+}
+
+model Wallet {
+  id               String        @id @default(cuid())
+  userId           String        @unique
+  availablePaisa   Int           @default(0)
+  pendingPaisa     Int           @default(0)
+  withdrawnPaisa  Int           @default(0)
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entries          WalletEntry[]
+  withdrawals      Withdrawal[]
+  updatedAt        DateTime      @updatedAt
+}
+
+model WalletEntry {
+  id          String     @id @default(cuid())
+  walletId    String
+  orderId     String?
+  withdrawalId String?
+  type        LedgerType
+  amountPaisa Int
+  idempotencyKey String @unique
+  description String
+  wallet      Wallet     @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  order       Order?     @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now())
+  @@index([walletId, createdAt])
+  @@index([orderId])
+}
+
+model Withdrawal {
+  id            String           @id @default(cuid())
+  userId        String
+  walletId      String
+  method        PayoutMethod
+  accountNumber String
+  amountPaisa   Int
+  status        WithdrawalStatus @default(PENDING)
+  transactionRef String?
+  adminNote     String?
+  user          User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  wallet        Wallet           @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  message   String
+  readAt    DateTime?
+  metadata  Json?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  @@index([userId, readAt, createdAt])
+}
+
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+  @@index([actorId, createdAt])
+  @@index([entity, entityId])
+}
