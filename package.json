@@ -9,6 +9,8 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "dev:local": "npm run dev",
+    "dev:frontend": "npm --prefix frontend run dev -- --port 3000",
     "dev:setup": "npm run db:deploy && npm run db:seed && npm run dev",
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node dist/src/server.js",

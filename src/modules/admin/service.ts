@@ -1,20 +1,30 @@
 import { OrderStatus, ResellerStatus, Role } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
-import { badRequest, notFound } from '../../lib/errors.js';
+import { AppError, badRequest, notFound } from '../../lib/errors.js';
 import { pagination } from '../../lib/pagination.js';
 import { referralCode } from '../../lib/security.js';
 
 export async function dashboard() {
-  const [totalResellers, pendingResellers, orderCounts, sales, walletMovements, pendingWithdrawals] = await Promise.all([
+  const [totalResellers, resellerCounts, orderCounts, sales, walletMovements, pendingWithdrawals] = await Promise.all([
     prisma.user.count({ where: { role: Role.RESELLER } }),
-    prisma.user.count({ where: { role: Role.RESELLER, resellerStatus: ResellerStatus.PENDING } }),
+    prisma.user.groupBy({ by: ['resellerStatus'], where: { role: Role.RESELLER }, _count: { _all: true } }),
     prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
     prisma.order.aggregate({ where: { status: OrderStatus.DELIVERED }, _sum: { sellingTotalPaisa: true } }),
     prisma.walletEntry.aggregate({ where: { type: { in: ['ORDER_PROFIT', 'REVERSAL'] } }, _sum: { amountPaisa: true } }),
     prisma.withdrawal.aggregate({ where: { status: { in: ['PENDING', 'APPROVED'] } }, _sum: { amountPaisa: true }, _count: { _all: true } }),
   ]);
+  const resellerCountsByStatus: Record<ResellerStatus, number> = {
+    PENDING: 0,
+    APPROVED: 0,
+    REJECTED: 0,
+    SUSPENDED: 0,
+  };
+  for (const row of resellerCounts) {
+    if (row.resellerStatus) resellerCountsByStatus[row.resellerStatus] = row._count._all;
+  }
   return {
-    totalResellers, pendingResellers,
+    totalResellers,
+    resellerCountsByStatus,
     ordersByStatus: Object.fromEntries(orderCounts.map((row) => [row.status, row._count._all])),
     deliveredSalesPaisa: sales._sum.sellingTotalPaisa ?? 0,
     profitCreditedNetPaisa: walletMovements._sum.amountPaisa ?? 0,
@@ -40,12 +50,59 @@ export async function listResellers(query: {
       where, select: {
         id: true, name: true, email: true, phone: true, resellerStatus: true, shopName: true,
         facebookPage: true, referralCode: true, payoutDetails: true, createdAt: true,
+        wallet: {
+          select: {
+            availablePaisa: true, pendingPaisa: true, withdrawnPaisa: true,
+            _count: { select: { entries: true } },
+          },
+        },
       },
       orderBy: { createdAt: query.sortOrder }, ...pagination(query.page, query.limit),
     }),
     prisma.user.count({ where }),
   ]);
   return { items, page: query.page, limit: query.limit, total, pages: Math.ceil(total / query.limit) };
+}
+
+export async function resellerLedger(id: string, page: number, limit: number) {
+  const reseller = await prisma.user.findFirst({
+    where: { id, role: Role.RESELLER },
+    select: { id: true },
+  });
+  if (!reseller) throw notFound('Reseller not found');
+
+  const wallet = await prisma.wallet.findUnique({
+    where: { userId: id },
+    select: { id: true, availablePaisa: true, pendingPaisa: true, withdrawnPaisa: true },
+  });
+  if (!wallet) {
+    return {
+      wallet: { availablePaisa: 0, pendingPaisa: 0, withdrawnPaisa: 0 },
+      items: [], page, limit, total: 0, pages: 0,
+    };
+  }
+
+  const where = { walletId: wallet.id };
+  const [items, total] = await prisma.$transaction([
+    prisma.walletEntry.findMany({
+      where,
+      select: {
+        id: true, type: true, amountPaisa: true, description: true,
+        orderId: true, withdrawalId: true, createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      ...pagination(page, limit),
+    }),
+    prisma.walletEntry.count({ where }),
+  ]);
+  return {
+    wallet: {
+      availablePaisa: wallet.availablePaisa,
+      pendingPaisa: wallet.pendingPaisa,
+      withdrawnPaisa: wallet.withdrawnPaisa,
+    },
+    items, page, limit, total, pages: Math.ceil(total / limit),
+  };
 }
 
 export async function changeResellerStatus(
@@ -79,11 +136,51 @@ export async function changeResellerStatus(
   });
 }
 
+export async function deleteReseller(id: string, actorId: string) {
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.user.findFirst({
+      where: { id, role: Role.RESELLER },
+      select: { id: true },
+    });
+    if (!user) throw notFound('Reseller not found');
+
+    const wallet = await tx.wallet.findUnique({
+      where: { userId: id },
+      select: {
+        availablePaisa: true,
+        pendingPaisa: true,
+        withdrawnPaisa: true,
+        _count: { select: { entries: true, withdrawals: true } },
+      },
+    });
+    if (wallet && (
+      wallet.availablePaisa !== 0
+      || wallet.pendingPaisa !== 0
+      || wallet.withdrawnPaisa !== 0
+      || wallet._count.entries > 0
+      || wallet._count.withdrawals > 0
+    )) {
+      throw new AppError(
+        409,
+        'This reseller has wallet or withdrawal history and cannot be permanently deleted. Suspend the account instead.',
+        'RESELLER_HAS_FINANCIAL_HISTORY',
+      );
+    }
+
+    await tx.user.delete({ where: { id } });
+    await tx.auditLog.create({
+      data: { actorId, action: 'RESELLER_DELETED', entity: 'User', entityId: id },
+    });
+    return { id };
+  });
+}
+
 const settingNames: Record<string, string> = {
   deliveryInsideDhakaPaisa: 'delivery_inside_dhaka_paisa',
   deliveryOutsideDhakaPaisa: 'delivery_outside_dhaka_paisa',
   minWithdrawalPaisa: 'min_withdrawal_paisa',
   syncIntervalMinutes: 'product_sync_minutes',
+  resellerHeroImageUrls: 'reseller_hero_image_urls',
 };
 
 export async function getSettings() {
@@ -91,7 +188,7 @@ export async function getSettings() {
   return Object.fromEntries(rows.map((item) => [item.key, item.value]));
 }
 
-export async function updateSettings(input: Record<string, number>, actorId: string) {
+export async function updateSettings(input: Record<string, number | string[]>, actorId: string) {
   await prisma.$transaction(async (tx) => {
     for (const [field, value] of Object.entries(input)) {
       const key = settingNames[field];

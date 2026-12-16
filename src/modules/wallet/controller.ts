@@ -12,6 +12,10 @@ export const ledger = async (req: Request, res: Response) => {
 };
 export const requestWithdrawal = async (req: Request, res: Response) =>
   sendData(res, await service.createWithdrawal(req.user!.id, req.body), 201);
+export const myWithdrawals = async (req: Request, res: Response) => {
+  const query = res.locals.validatedQuery as WithdrawalListQuery;
+  sendData(res, await service.listMyWithdrawals(req.user!.id, query.page, query.limit, query.status));
+};
 export const listWithdrawals = async (req: Request, res: Response) =>
   sendData(res, await service.listWithdrawals(
     (res.locals.validatedQuery as WithdrawalListQuery).page,

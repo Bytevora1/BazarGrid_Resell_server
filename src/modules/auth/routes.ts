@@ -16,6 +16,7 @@ const authLimit = rateLimit({
 authRoutes.post('/register', authLimit, validate(registerSchema), controller.register);
 authRoutes.post('/register/reseller', authLimit, validate(resellerRegisterSchema), controller.registerReseller);
 authRoutes.post('/login', authLimit, validate(loginSchema), controller.login);
+authRoutes.post('/admin/login', authLimit, validate(loginSchema), controller.loginAdmin);
 authRoutes.post('/refresh', authLimit, validate(refreshSchema), controller.refresh);
 authRoutes.post('/logout', authenticate, validate(refreshSchema), controller.logout);
 authRoutes.post('/forgot-password', authLimit, validate(forgotSchema), controller.forgot);

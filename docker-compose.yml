@@ -18,23 +18,34 @@ services:
     build: .
     environment:
       NODE_ENV: production
-      PORT: 3000
+      PORT: 5000
       DATABASE_URL: postgresql://bazargrid:${POSTGRES_PASSWORD:-123456}@postgres:5432/bazargrid?schema=public
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-replace-this-access-secret-before-deploying}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-replace-this-refresh-secret-before-deploying}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       PRODUCT_SOURCE: ${PRODUCT_SOURCE:-mock}
       MOHASAGOR_API_URL: ${MOHASAGOR_API_URL:-}
       MOHASAGOR_API_KEY: ${MOHASAGOR_API_KEY:-}
       MOHASAGOR_API_SECRET: ${MOHASAGOR_API_SECRET:-}
+      RESELLAPI_API_KEY: ${RESELLAPI_API_KEY:-}
       PRODUCT_SYNC_MINUTES: ${PRODUCT_SYNC_MINUTES:-30}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@bazargrid.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMe123!}
     ports:
-      - "3000:3000"
+      - "5000:5000"
     depends_on:
       postgres:
         condition: service_healthy
     command: ["sh", "-c", "npm run db:deploy && npm run db:seed && npm start"]
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:5000
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - app
 volumes:
   postgres_data:

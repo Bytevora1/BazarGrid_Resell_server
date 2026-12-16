@@ -9,6 +9,7 @@ export function publicProductDTO(product: ProductWithShop, retailPricePaisa = pr
     slug: product.slug,
     description: product.description,
     images: product.images,
+    videoUrl: 'videoUrl' in product ? product.videoUrl : null,
     category: product.category,
     variants: product.variants,
     stock: product.stock,
@@ -20,6 +21,7 @@ export function publicProductDTO(product: ProductWithShop, retailPricePaisa = pr
 export function resellerProductDTO(product: Product, sellingPricePaisa?: number) {
   return {
     ...publicProductDTO(product),
+    sourceId: product.sourceId,
     basePricePaisa: product.basePricePaisa,
     minimumSellingPricePaisa: product.minPricePaisa,
     suggestedRetailPricePaisa: product.retailPricePaisa,

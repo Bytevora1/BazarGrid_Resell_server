@@ -49,22 +49,16 @@ export async function registerReseller(input: {
   name: string; phone: string; email: string; password: string; shopName: string; facebookPage?: string; nid?: string;
 }) {
   const { password, ...details } = input;
-  const user = await prisma.$transaction(async (tx) => {
-    const created = await tx.user.create({
-      data: {
-        ...details,
-        email: input.email.toLowerCase(),
-        passwordHash: await bcrypt.hash(password, 12),
-        role: Role.RESELLER,
-        resellerStatus: ResellerStatus.PENDING,
-        referralCode: referralCode(),
-        wallet: { create: {} },
-      },
-    });
-    await tx.notification.create({
-      data: { userId: created.id, type: 'RESELLER_REVIEW', title: 'Application received', message: 'Your reseller application is pending admin review.' },
-    });
-    return created;
+  const user = await prisma.user.create({
+    data: {
+      ...details,
+      email: input.email.toLowerCase(),
+      passwordHash: await bcrypt.hash(password, 12),
+      role: Role.RESELLER,
+      resellerStatus: ResellerStatus.APPROVED,
+      referralCode: referralCode(),
+      wallet: { create: {} },
+    },
   });
   return issueSession(user);
 }
@@ -72,6 +66,16 @@ export async function registerReseller(input: {
 export async function login(input: { email: string; password: string }) {
   const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
   if (!user || !(await bcrypt.compare(input.password, user.passwordHash))) {
+    throw unauthorized('Email or password is incorrect');
+  }
+  return issueSession(user);
+}
+
+export async function loginAdmin(input: { email: string; password: string }) {
+  const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
+  if (!user) throw unauthorized('Email or password is incorrect');
+  const passwordMatches = await bcrypt.compare(input.password, user.passwordHash);
+  if (!passwordMatches || user.role !== Role.ADMIN) {
     throw unauthorized('Email or password is incorrect');
   }
   return issueSession(user);

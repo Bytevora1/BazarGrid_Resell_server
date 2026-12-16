@@ -5,6 +5,7 @@ import * as service from './service.js';
 export const register = async (req: Request, res: Response) => sendData(res, await service.registerCustomer(req.body), 201);
 export const registerReseller = async (req: Request, res: Response) => sendData(res, await service.registerReseller(req.body), 201);
 export const login = async (req: Request, res: Response) => sendData(res, await service.login(req.body));
+export const loginAdmin = async (req: Request, res: Response) => sendData(res, await service.loginAdmin(req.body));
 export const refresh = async (req: Request, res: Response) => sendData(res, await service.refreshSession(req.body.refreshToken));
 export const logout = async (req: Request, res: Response) => {
   await service.logout(req.body.refreshToken);

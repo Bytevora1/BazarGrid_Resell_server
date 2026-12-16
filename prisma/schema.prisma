@@ -58,6 +58,13 @@ enum PayoutMethod {
   BANK
 }
 
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
 model User {
   id              String          @id @default(cuid())
   name            String
@@ -82,6 +89,10 @@ model User {
   notifications   Notification[]
   statusChanges   OrderStatusHistory[]
   auditLogs       AuditLog[]
+  favorites       ResellerFavorite[]
+  adAccounts      ResellerAdAccount[]
+  supportTickets  SupportTicket[]        @relation("SupportTicketOwner")
+  supportMessages SupportTicketMessage[] @relation("SupportTicketSender")
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
   @@index([role, resellerStatus])
@@ -123,9 +134,14 @@ model Product {
   retailPricePaisa Int
   minPricePaisa   Int
   active          Boolean       @default(true)
+  sourceAvailable Boolean       @default(true)
+  sourceUpdatedAt DateTime?
+  sourceImageVersion String?
+  videoUrl        String?
   shopProducts    ShopProduct[]
   cartItems       CartItem[]
   orderItems      OrderItem[]
+  favorites       ResellerFavorite[]
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   @@index([category, active])
@@ -145,6 +161,55 @@ model ShopProduct {
   updatedAt          DateTime @updatedAt
   @@unique([resellerId, productId])
   @@index([resellerId])
+}
+
+model ResellerFavorite {
+  id         String   @id @default(cuid())
+  resellerId String
+  productId  String
+  reseller   User     @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  @@unique([resellerId, productId])
+  @@index([resellerId, createdAt])
+}
+
+model ResellerAdAccount {
+  id          String   @id @default(cuid())
+  resellerId  String
+  platform    String
+  accountName String
+  accountUrl  String
+  accountId   String?
+  reseller    User     @relation(fields: [resellerId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  @@unique([resellerId, platform, accountUrl])
+  @@index([resellerId, createdAt])
+}
+
+model SupportTicket {
+  id        String              @id @default(cuid())
+  userId    String
+  subject   String
+  category  String
+  status    SupportTicketStatus @default(OPEN)
+  user      User                @relation("SupportTicketOwner", fields: [userId], references: [id], onDelete: Cascade)
+  messages  SupportTicketMessage[]
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+  @@index([userId, status, updatedAt])
+}
+
+model SupportTicketMessage {
+  id        String        @id @default(cuid())
+  ticketId  String
+  senderId  String
+  body      String
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  sender    User          @relation("SupportTicketSender", fields: [senderId], references: [id], onDelete: Cascade)
+  createdAt DateTime      @default(now())
+  @@index([ticketId, createdAt])
 }
 
 model Cart {

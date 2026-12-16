@@ -3,7 +3,7 @@ import { prisma } from '../../db/prisma.js';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
 import { pagination } from '../../lib/pagination.js';
 import { orderDTO } from './serializer.js';
-import { assertOrderTransition, calculateProfit } from './rules.js';
+import { assertOrderTransition, calculateProfit, calculateStockOrderProfit } from './rules.js';
 import { profitMovement } from '../wallet/rules.js';
 
 type OrderInput = {
@@ -53,6 +53,7 @@ async function createOrder(input: OrderInput, options: {
       const product = await tx.product.findUnique({ where: { id: item.productId } });
       if (!product || !product.active) throw notFound(`Product ${item.productId} is unavailable`);
       let sellingPricePaisa: number;
+      let profitSellingPricePaisa: number;
       if (options.kind === OrderKind.CUSTOMER) {
         sellingPricePaisa = product.retailPricePaisa;
         if (options.resellerId) {
@@ -64,23 +65,41 @@ async function createOrder(input: OrderInput, options: {
           }
           if (shopItem) sellingPricePaisa = shopItem.sellingPricePaisa;
         }
+        profitSellingPricePaisa = sellingPricePaisa;
       } else if (input.stockPurchase) {
         sellingPricePaisa = product.basePricePaisa;
+        const shopItem = options.resellerId
+          ? await tx.shopProduct.findUnique({
+            where: { resellerId_productId: { resellerId: options.resellerId, productId: product.id } },
+          })
+          : null;
+        profitSellingPricePaisa = shopItem?.sellingPricePaisa
+          ?? Math.max(product.retailPricePaisa, product.minPricePaisa);
+        if (profitSellingPricePaisa < product.minPricePaisa) {
+          throw badRequest(`${product.title}: reseller selling price is below the current minimum`);
+        }
       } else {
         if (item.sellingPricePaisa === undefined) throw badRequest('Selling price is required for reseller drop-ship orders');
         sellingPricePaisa = item.sellingPricePaisa;
         if (sellingPricePaisa < product.minPricePaisa) throw badRequest(`${product.title}: selling price is below the minimum`);
+        profitSellingPricePaisa = sellingPricePaisa;
       }
       if (product.stock < item.quantity) throw new AppError(409, `${product.title} is out of stock`, 'OUT_OF_STOCK');
-      resolved.push({ product, quantity: item.quantity, variant: item.variant, sellingPricePaisa });
+      resolved.push({ product, quantity: item.quantity, variant: item.variant, sellingPricePaisa, profitSellingPricePaisa });
     }
     const baseCostPaisa = resolved.reduce((total, item) => total + item.product.basePricePaisa * item.quantity, 0);
     const sellingTotalPaisa = resolved.reduce((total, item) => total + item.sellingPricePaisa * item.quantity, 0);
-    const profitPaisa = input.stockPurchase ? 0 : calculateProfit(resolved.map((item) => ({
-      basePricePaisa: item.product.basePricePaisa,
-      sellingPricePaisa: item.sellingPricePaisa,
-      quantity: item.quantity,
-    })));
+    const profitPaisa = input.stockPurchase
+      ? calculateStockOrderProfit(resolved.map((item) => ({
+        basePricePaisa: item.product.basePricePaisa,
+        resellerSellingPricePaisa: item.profitSellingPricePaisa,
+        quantity: item.quantity,
+      })))
+      : calculateProfit(resolved.map((item) => ({
+        basePricePaisa: item.product.basePricePaisa,
+        sellingPricePaisa: item.profitSellingPricePaisa,
+        quantity: item.quantity,
+      })));
     if (profitPaisa < 0) throw badRequest('Order selling price cannot be below product cost');
     const charge = await deliveryCharge(input.area);
     for (const item of resolved) {
@@ -130,7 +149,8 @@ async function createOrder(input: OrderInput, options: {
       await tx.walletEntry.create({
         data: {
           walletId: wallet.id, orderId: order.id, type: 'RESERVATION', amountPaisa: profitPaisa,
-          idempotencyKey: `order-pending:${order.id}`, description: 'Profit pending delivery',
+          idempotencyKey: `order-pending:${order.id}`,
+          description: input.stockPurchase ? 'Reseller margin pending delivery' : 'Profit pending delivery',
         },
       });
     }
@@ -204,11 +224,21 @@ export async function checkoutFromCart(
 }
 
 export async function listOrders(user: { id: string; role: Role }, query: {
-  page: number; limit: number; sortBy?: string; sortOrder: 'asc' | 'desc'; status?: OrderStatus;
+  page: number; limit: number; sortBy?: string; sortOrder: 'asc' | 'desc'; status?: OrderStatus; kind?: OrderKind; activeOnly?: boolean;
 }) {
+  const activeStatuses = [
+    OrderStatus.PENDING,
+    OrderStatus.CONFIRMED,
+    OrderStatus.PROCESSING,
+    OrderStatus.SHIPPED,
+  ];
+  const statuses = query.activeOnly
+    ? activeStatuses.filter((status) => !query.status || status === query.status)
+    : query.status ? [query.status] : undefined;
   const where: Prisma.OrderWhereInput = {
     ...(user.role === Role.RESELLER ? { resellerId: user.id } : user.role === Role.CUSTOMER ? { buyerUserId: user.id } : {}),
-    ...(query.status ? { status: query.status } : {}),
+    ...(statuses ? { status: { in: statuses } } : {}),
+    ...(query.kind ? { kind: query.kind } : {}),
   };
   const [orders, total] = await prisma.$transaction([
     prisma.order.findMany({
@@ -253,6 +283,11 @@ async function applyProfitTransition(
 ) {
   const movement = profitMovement(order.id, order.profitPaisa, order.status, next);
   if (!order.resellerId || !movement) return;
+  const existingEntry = await tx.walletEntry.findUnique({
+    where: { idempotencyKey: movement.idempotencyKey },
+    select: { id: true },
+  });
+  if (existingEntry) return;
   const wallet = await tx.wallet.findUnique({ where: { userId: order.resellerId } });
   if (!wallet) throw new AppError(500, 'Reseller wallet is missing', 'WALLET_MISSING');
   await tx.wallet.update({
@@ -305,6 +340,87 @@ export async function changeOrderStatus(id: string, status: OrderStatus, actorId
     return updated;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return orderDTO(result, actorRole);
+}
+
+const providerStatusRank: Partial<Record<OrderStatus, number>> = {
+  PENDING: 0,
+  CONFIRMED: 1,
+  PROCESSING: 2,
+  SHIPPED: 3,
+  DELIVERED: 4,
+};
+
+function providerStatusCanAdvance(current: OrderStatus, next: OrderStatus) {
+  if (current === next) return true;
+  if (current === OrderStatus.CANCELLED || current === OrderStatus.RETURNED) return false;
+  if (next === OrderStatus.RETURNED) {
+    return current === OrderStatus.SHIPPED || current === OrderStatus.DELIVERED;
+  }
+  if (next === OrderStatus.CANCELLED) return current !== OrderStatus.DELIVERED;
+  const currentRank = providerStatusRank[current];
+  const nextRank = providerStatusRank[next];
+  return currentRank !== undefined && nextRank !== undefined && nextRank > currentRank;
+}
+
+export async function syncProviderOrderStatus(orderNumber: string, status: OrderStatus, actorId: string, actorRole: Role, input: {
+  courierName?: string; trackingId?: string;
+}) {
+  await prisma.$transaction(async (tx) => {
+    const order = await tx.order.findUnique({ where: { orderNumber } });
+    if (!order || (actorRole === Role.RESELLER && order.resellerId !== actorId)) return;
+
+    if (order.status !== status && !providerStatusCanAdvance(order.status, status)) {
+      await tx.order.update({
+        where: { id: order.id },
+        data: { courierName: input.courierName ?? undefined, trackingId: input.trackingId ?? undefined },
+      });
+      return;
+    }
+
+    if (order.status === status) {
+      if (status === OrderStatus.DELIVERED) await applyProfitTransition(tx, order, status);
+      await tx.order.update({
+        where: { id: order.id },
+        data: { courierName: input.courierName ?? undefined, trackingId: input.trackingId ?? undefined },
+      });
+      return;
+    }
+
+    await applyProfitTransition(tx, order, status);
+    await tx.order.update({
+      where: { id: order.id },
+      data: {
+        status,
+        courierName: input.courierName ?? undefined,
+        trackingId: input.trackingId ?? undefined,
+        history: { create: { status, changedBy: actorId, note: 'Synchronized from courier status' } },
+      },
+    });
+    if (status === OrderStatus.CANCELLED) {
+      const items = await tx.orderItem.findMany({ where: { orderId: order.id } });
+      for (const item of items) {
+        await tx.product.update({
+          where: { id: item.productId },
+          data: { stock: { increment: item.quantity } },
+        });
+      }
+    }
+    const recipient = order.resellerId ?? order.buyerUserId;
+    if (recipient) await tx.notification.create({
+      data: {
+        userId: recipient,
+        type: 'ORDER_STATUS',
+        title: 'Order updated',
+        message: `Order ${order.orderNumber} is now ${status}.`,
+        metadata: { orderId: order.id },
+      },
+    });
+    if (actorRole === Role.ADMIN) {
+      await tx.auditLog.create({
+        data: { actorId, action: `ORDER_${status}`, entity: 'Order', entityId: order.id },
+      });
+    }
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 export async function cancelResellerOrder(id: string, userId: string) {

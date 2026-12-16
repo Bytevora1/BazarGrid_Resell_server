@@ -3,7 +3,13 @@ import { bdPhone } from '../../lib/security.js';
 
 const commonRegistration = {
   name: z.string().trim().min(2).max(100),
-  phone: z.string().regex(bdPhone, 'Enter a valid Bangladesh mobile number (01XXXXXXXXX)'),
+  phone: z.string().trim().transform((value) => {
+    const compact = value.replace(/[\s()-]/g, '');
+    if (/^\+?8801[3-9]\d{8}$/.test(compact)) {
+      return `0${compact.replace(/^\+?880/, '')}`;
+    }
+    return compact;
+  }).pipe(z.string().regex(bdPhone, 'Enter a valid Bangladesh mobile number (01XXXXXXXXX or +8801XXXXXXXXX)')),
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(10).max(100),
 };

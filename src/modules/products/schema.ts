@@ -1,12 +1,18 @@
 import { z } from 'zod';
 import { paginationSchema } from '../../lib/pagination.js';
 
+const queryBoolean = z.preprocess(
+  (value) => value === 'true' ? true : value === 'false' ? false : value,
+  z.boolean(),
+);
+
 export const productListSchema = paginationSchema.extend({
   search: z.string().max(100).optional(),
   category: z.string().max(80).optional(),
   minPrice: z.coerce.number().int().nonnegative().optional(),
   maxPrice: z.coerce.number().int().nonnegative().optional(),
-  inStock: z.coerce.boolean().optional(),
+  inStock: queryBoolean.optional(),
+  hasVideo: queryBoolean.optional(),
   ref: z.string().max(30).optional(),
 });
 

@@ -7,11 +7,12 @@ const prisma = new PrismaClient();
 async function main() {
   const adminEmail = process.env.ADMIN_EMAIL ?? 'admin@bazargrid.local';
   const adminPassword = process.env.ADMIN_PASSWORD ?? 'ChangeMe123!';
+  const adminPhone = process.env.ADMIN_PHONE ?? '01700000001';
   const passwordHash = await bcrypt.hash(adminPassword, 12);
   await prisma.user.upsert({
     where: { email: adminEmail },
     create: {
-      name: 'BazarGrid Admin', email: adminEmail, phone: '01700000000',
+      name: 'BazarGrid Admin', email: adminEmail, phone: adminPhone,
       passwordHash, role: Role.ADMIN,
     },
     update: { passwordHash, role: Role.ADMIN },
@@ -32,10 +33,10 @@ async function main() {
     create: {
       name: 'Sample Reseller Two', phone: '01722222222', email: 'reseller2@bazargrid.local',
       passwordHash: await bcrypt.hash('Reseller123!', 12), role: Role.RESELLER,
-      resellerStatus: ResellerStatus.PENDING, shopName: 'Sample Shop Two', referralCode: 'BGDEMO02',
+      resellerStatus: ResellerStatus.APPROVED, shopName: 'Sample Shop Two', referralCode: 'BGDEMO02',
       wallet: { create: {} },
     },
-    update: { resellerStatus: ResellerStatus.PENDING, referralCode: 'BGDEMO02' },
+    update: { resellerStatus: ResellerStatus.APPROVED, referralCode: 'BGDEMO02' },
   });
   await prisma.wallet.upsert({ where: { userId: resellerOne.id }, create: { userId: resellerOne.id }, update: {} });
   await prisma.wallet.upsert({ where: { userId: resellerTwo.id }, create: { userId: resellerTwo.id }, update: {} });

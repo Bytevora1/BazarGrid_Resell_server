@@ -65,6 +65,15 @@ export async function listWithdrawals(page: number, limit: number, status?: With
   return { items, page, limit, total, pages: Math.ceil(total / limit) };
 }
 
+export async function listMyWithdrawals(userId: string, page: number, limit: number, status?: WithdrawalStatus) {
+  const where = { userId, ...(status ? { status } : {}) };
+  const [items, total] = await prisma.$transaction([
+    prisma.withdrawal.findMany({ where, orderBy: { createdAt: 'desc' }, ...pagination(page, limit) }),
+    prisma.withdrawal.count({ where }),
+  ]);
+  return { items, page, limit, total, pages: Math.ceil(total / limit) };
+}
+
 export async function updateWithdrawal(id: string, input: {
   status: WithdrawalStatus; transactionRef?: string; adminNote?: string;
 }, actorId: string) {

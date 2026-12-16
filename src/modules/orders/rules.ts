@@ -18,3 +18,15 @@ export function assertOrderTransition(from: OrderStatus, to: OrderStatus): void 
 export function calculateProfit(items: Array<{ basePricePaisa: number; sellingPricePaisa: number; quantity: number }>) {
   return items.reduce((total, item) => total + (item.sellingPricePaisa - item.basePricePaisa) * item.quantity, 0);
 }
+
+export function calculateStockOrderProfit(items: Array<{
+  basePricePaisa: number;
+  resellerSellingPricePaisa: number;
+  quantity: number;
+}>) {
+  return calculateProfit(items.map((item) => ({
+    basePricePaisa: item.basePricePaisa,
+    sellingPricePaisa: item.resellerSellingPricePaisa,
+    quantity: item.quantity,
+  })));
+}

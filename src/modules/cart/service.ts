@@ -3,11 +3,20 @@ import { prisma } from '../../db/prisma.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { publicProductDTO, resellerProductDTO } from '../products/serializer.js';
 
-function cartItemDTO(product: NonNullable<Awaited<ReturnType<typeof prisma.product.findUnique>>>, quantity: number, variant: string | null, role: Role, price?: number) {
+function cartItemDTO(
+  product: NonNullable<Awaited<ReturnType<typeof prisma.product.findUnique>>>,
+  quantity: number,
+  variant: string | null,
+  role: Role,
+  price?: number,
+  resellerSellingPricePaisa?: number,
+) {
   const reseller = role === Role.RESELLER;
   const unitPricePaisa = reseller ? product.basePricePaisa : (price ?? product.retailPricePaisa);
   return {
-    product: reseller ? resellerProductDTO(product, unitPricePaisa) : publicProductDTO(product, unitPricePaisa),
+    product: reseller
+      ? resellerProductDTO(product, resellerSellingPricePaisa)
+      : publicProductDTO(product, unitPricePaisa),
     quantity,
     variant,
     unitPricePaisa,
@@ -19,8 +28,16 @@ export async function getCart(userId: string, role: Role) {
   const cart = await prisma.cart.findUnique({
     where: { userId }, include: { items: { include: { product: true } } },
   });
-  const items = (cart?.items ?? []).filter((item) => item.product.active).map((item) =>
-    cartItemDTO(item.product, item.quantity, item.variant, role));
+  const activeItems = (cart?.items ?? []).filter((item) => item.product.active);
+  const shopPrices = role === Role.RESELLER && activeItems.length
+    ? await prisma.shopProduct.findMany({
+      where: { resellerId: userId, productId: { in: activeItems.map((item) => item.productId) } },
+      select: { productId: true, sellingPricePaisa: true },
+    })
+    : [];
+  const sellingPriceByProduct = new Map(shopPrices.map((item) => [item.productId, item.sellingPricePaisa]));
+  const items = activeItems.map((item) =>
+    cartItemDTO(item.product, item.quantity, item.variant, role, undefined, sellingPriceByProduct.get(item.productId)));
   return { items, subtotalPaisa: items.reduce((total, item) => total + item.lineTotalPaisa, 0) };
 }
 

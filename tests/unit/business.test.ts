@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OrderStatus, Role } from '@prisma/client';
-import { assertOrderTransition, calculateProfit } from '../../src/modules/orders/rules.js';
+import { assertOrderTransition, calculateProfit, calculateStockOrderProfit } from '../../src/modules/orders/rules.js';
 import { publicProductDTO, resellerProductDTO } from '../../src/modules/products/serializer.js';
 import { profitMovement } from '../../src/modules/wallet/rules.js';
 
@@ -9,6 +9,13 @@ describe('order and pricing rules', () => {
     expect(calculateProfit([
       { basePricePaisa: 10000, sellingPricePaisa: 14500, quantity: 2 },
       { basePricePaisa: 8000, sellingPricePaisa: 9000, quantity: 1 },
+    ])).toBe(10000);
+  });
+
+  it('calculates stock-order reseller margin without changing the amount charged at base cost', () => {
+    expect(calculateStockOrderProfit([
+      { basePricePaisa: 10000, resellerSellingPricePaisa: 14500, quantity: 2 },
+      { basePricePaisa: 8000, resellerSellingPricePaisa: 9000, quantity: 1 },
     ])).toBe(10000);
   });
 
@@ -36,6 +43,7 @@ describe('order and pricing rules', () => {
       id: 'p1', title: 'Sample', slug: 'sample', description: '', images: [], category: 'Demo',
       variants: [], stock: 2, basePricePaisa: 100, retailPricePaisa: 200, minPricePaisa: 150,
       active: true, sourceId: 'source', createdAt: new Date(), updatedAt: new Date(),
+      sourceAvailable: true, sourceUpdatedAt: null, sourceImageVersion: null, videoUrl: null,
     });
     expect(dto).toHaveProperty('retailPricePaisa', 200);
     expect(dto).not.toHaveProperty('basePricePaisa');
@@ -45,6 +53,7 @@ describe('order and pricing rules', () => {
       id: 'p1', title: 'Sample', slug: 'sample', description: '', images: [], category: 'Demo',
       variants: [], stock: 2, basePricePaisa: 100, retailPricePaisa: 200, minPricePaisa: 150,
       active: true, sourceId: 'source', createdAt: new Date(), updatedAt: new Date(),
+      sourceAvailable: true, sourceUpdatedAt: null, sourceImageVersion: null, videoUrl: null,
     }, 250)).toHaveProperty('sellingPricePaisa', 250);
     expect(Role.RESELLER).toBe('RESELLER');
   });
